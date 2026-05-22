@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>OVERHEAD RADAR</title>
+<meta name="theme-color" content="#070f09">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%230b1a0f' stroke='%2339ff7a' stroke-width='5'/><circle cx='50' cy='50' r='5' fill='%23ffc94d'/></svg>">
+
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root {
+    --green:      #39ff7a;
+    --green-dim:  #5aaf7a;
+    --green-faint:#0a2414;
+    --text:       #d4f5e2;
+    --text-dim:   #7abf99;
+    --text-muted: #4a7a5e;
+    --amber:      #ffc94d;
+    --red:        #ff5555;
+    --bg:         #070f09;
+    --panel:      #0b1a0f;
+    --panel2:     #0f2216;
+    --border:     rgba(57,255,122,0.18);
+    --border-strong: rgba(57,255,122,0.45);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'JetBrains Mono', monospace;
+    min-height: 100vh;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+
+  /* ── COMPACT TOP CONTROLS BAR ── */
+  .control-bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 6px 10px; background: var(--panel);
+    border-bottom: 1px solid var(--border); gap: 6px; flex-wrap: wrap;
+  }
+  .control-left { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+  
+  .loc-display {
+    color: var(--green); font-weight: 600; cursor: pointer;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 3px 6px; border: 1px solid transparent;
+  }
+  .loc-display:hover { border-color: var(--green); background: var(--green-faint); }
+
+  .btn {
+    background: var(--green-faint); border: 1px solid var(--border-strong);
+    color: var(--text-dim); font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; padding: 4px 8px; cursor: pointer; transition: all 0.1s;
+    white-space: nowrap;
+  }
+  .btn:hover { border-color: var(--green); color: var(--green); }
+  .btn.primary { border-color: var(--green); color: var(--green); font-weight: 700; }
+  .btn.loading { color: var(--text-muted); border-color: var(--text-muted); pointer-events: none; background: transparent; }
+
+  /* ── RADIUS BAR ── */
+  .radius-bar {
+    display: flex; align-items: center; gap: 6px; padding: 4px 10px;
+    background: var(--panel2); border-bottom: 1px solid var(--border);
+  }
+  .rbtn {
+    background: transparent; border: 1px solid transparent;
+    color: var(--text-muted); font-family: 'JetBrains Mono', monospace;
+    font-size: 11px; padding: 2px 6px; cursor: pointer;
+  }
+  .rbtn:hover { color: var(--text-dim); }
+  .rbtn.active { border-color: var(--green); color: var(--green); background: var(--green-faint); }
+
+  /* ── MODALS ── */
+  .modal-overlay {
+    display: none; position: fixed; inset: 0;
+    background: rgba(0,0,0,0.85); z-index: 500;
+    align-items: center; justify-content: center; padding: 10px;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal-box {
+    background: var(--panel); border: 1px solid var(--border-strong);
+    width: min(100%, 420px); max-height: 90vh; display: flex; flex-direction: column;
+  }
+  .modal-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 10px; border-bottom: 1px solid var(--border);
+  }
+  .modal-close { background: transparent; border: 1px solid var(--border); color: var(--text-dim); cursor: pointer; padding: 2px 6px; }
+  .modal-close:hover { border-color: var(--green); color: var(--green); }
+  .api-body { padding: 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+  .api-input-row { display: flex; gap: 6px; }
+  .api-input {
+    flex: 1; background: var(--bg); border: 1px solid var(--border-strong);
+    color: var(--text); font-family: 'JetBrains Mono', monospace; padding: 6px; outline: none;
+  }
+  .api-input:focus { border-color: var(--green); }
+  #locationMap { width: 100%; height: 240px; }
+
+  /* ── RADAR CANVAS ── */
+  .radar-wrap { display: flex; justify-content: center; align-items: center; padding: 10px 0; background: var(--bg); }
+  #radarCanvas { display: block; border-radius: 50%; cursor: pointer; }
+
+  /* ── FLIGHT TABLE ── */
+  .flight-table-wrap { width: 100%; overflow-x: auto; }
+  .flight-list-header, .flight-card {
+    display: grid; grid-template-columns: 75px 50px 65px 1fr; gap: 8px;
+    padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left;
+  }
+  .flight-list-header { font-size: 11px; color: var(--text-muted); background: var(--panel); font-weight: 600; }
+  .flight-list { min-height: 60px; }
+  .flight-card { cursor: pointer; border-bottom: 1px solid rgba(57,255,122,0.05); align-items: center; }
+  .flight-card:hover { background: rgba(57,255,122,0.04); }
+  .flight-card.selected { background: var(--green-faint); border-left: 2px solid var(--amber); }
+  
+  .fc-number { font-weight: 600; color: var(--green); }
+  .fc-acft { color: var(--amber); }
+  .fc-airline { color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fc-route { color: var(--text); white-space: nowrap; }
+
+  /* ── DETAIL PANEL ── */
+  .detail-panel {
+    display: none; background: var(--panel2); border-top: 1px solid var(--border-strong);
+    border-bottom: 1px solid var(--border-strong); padding: 10px; margin-bottom: 5px;
+  }
+  .detail-panel.open { display: block; }
+  .dp-title { font-size: 13px; font-weight: 700; color: var(--green); margin-bottom: 6px; border-bottom: 1px solid var(--border); padding-bottom: 4px; }
+  .dp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px 12px; }
+  .dp-row { display: flex; flex-direction: column; }
+  .dp-key { font-size: 9px; color: var(--text-muted); font-weight: 600; }
+  .dp-val { font-size: 11px; color: var(--text); }
+
+  .empty-state { text-align: center; padding: 20px; color: var(--text-muted); }
+</style>
+</head>
+<body>
+
+<script>
+  // 1. Generate & Inject Manifest File dynamically
+  const manifestObj = {
+    "name": "Overhead Radar Client",
+    "short_name": "Radar",
+    "start_url": window.location.href,
+    "display": "standalone",
+    "background_color": "#070f09",
+    "theme_color": "#070f09",
+    "icons": [{
+      "src": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='45' fill='%230b1a0f' stroke='%2339ff7a' stroke-width='5'/><circle cx='50' cy='50' r='5' fill='%23ffc94d'/></svg>",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }]
+  };
+  const manifestStr = JSON.stringify(manifestObj);
+  const manifestBlob = new Blob([manifestStr], {type: 'application/json'});
+  const manifestURL = URL.createObjectURL(manifestBlob);
+  const manifestLink = document.createElement('link');
+  manifestLink.setAttribute('rel', 'manifest');
+  manifestLink.setAttribute('href', manifestURL);
+  document.head.appendChild(manifestLink);
+
+  // 2. Build & Register Offline Fetch Pass-Through Service Worker
+  if ('serviceWorker' in navigator) {
+    const swCode = `
+      self.addEventListener('install', e => self.skipWaiting());
+      self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
+      self.addEventListener('fetch', e => {
+        // Network-first standard pass-through logic for raw dynamic APIs
+        e.respondWith(fetch(e.request).catch(() => return new Response("Offline Mode")));
+      });
+    `;
+    const swBlob = new Blob([swCode], {type: 'application/javascript'});
+    const swURL = URL.createObjectURL(swBlob);
+    navigator.serviceWorker.register(swURL).catch(err => console.log("SW Error", err));
+  }
+</script>
+
+<div class="control-bar">
+  <div class="control-left">
+    <div class="loc-display" id="locationLabel" onclick="openLocationPicker()">KHARGHAR</div>
+    <button class="btn" onclick="openApiModal()" id="apiBtn">⚙ API Key</button>
+  </div>
+  <button id="refreshBtn" class="btn primary" onclick="fetchFlights()">SCAN</button>
+</div>
+
+<div class="radius-bar">
+  <span style="color: var(--text-muted); font-size: 11px;">RAD:</span>
+  <button class="rbtn" onclick="setRadius(10,this)">10k</button>
+  <button class="rbtn" onclick="setRadius(20,this)">20k</button>
+  <button class="rbtn active" onclick="setRadius(30,this)">30k</button>
+  <button class="rbtn" onclick="setRadius(50,this)">50k</button>
+  <button class="rbtn" onclick="setRadius(100,this)">100k</button>
+</div>
+
+<div class="modal-overlay" id="apiModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <span style="color:var(--green)">AIRLABS API KEY</span>
+      <button class="modal-close" onclick="closeApiModal()">✕</button>
+    </div>
+    <div class="api-body">
+      <div class="api-input-row">
+        <input type="text" class="api-input" id="apiKeyInput" placeholder="Enter API Key" autocomplete="off" spellcheck="false"/>
+        <button class="btn primary" onclick="saveApiKey()">SAVE</button>
+      </div>
+      <button class="btn" style="align-self: flex-start" onclick="clearApiKey()">Clear Key</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="locationModal">
+  <div class="modal-box">
+    <div class="modal-header">
+      <span style="color:var(--green)">SET LOCATION</span>
+      <button class="modal-close" onclick="closeLocationPicker()">✕</button>
+    </div>
+    <div id="locationMap"></div>
+    <div style="padding: 10px; display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border);">
+      <span id="pickedCoordsDisplay" style="font-size:11px; color:var(--text-dim)"></span>
+      <button class="btn primary" onclick="confirmLocation()">CONFIRM</button>
+    </div>
+  </div>
+</div>
+
+<div class="radar-wrap">
+  <canvas id="radarCanvas" width="300" height="300"></canvas>
+</div>
+
+<div id="detailPanel" class="detail-panel">
+  <div class="dp-title" id="dp-title-text">FLIGHT DETAILS</div>
+  <div class="dp-grid" id="dp-grid"></div>
+</div>
+
+<div class="flight-table-wrap">
+  <div class="flight-list-header">
+    <div>FLIGHT</div>
+    <div>ACFT</div>
+    <div>AIRLINE</div>
+    <div>ROUTE</div>
+  </div>
+  <div class="flight-list" id="flightList">
+    <div class="empty-state">Tap SCAN to sweep airspace.</div>
+  </div>
+</div>
+
+<script>
+// ── CONFIG & STATE ────────────────────────────────────────────────────────────
+let CENTER_LAT = parseFloat(localStorage.getItem('radar_lat') || '19.0340');
+let CENTER_LON = parseFloat(localStorage.getItem('radar_lon') || '73.0752');
+let LOCATION_NAME = localStorage.getItem('radar_name') || 'KHARGHAR';
+let RADIUS_KM = 30;
+let API_KEY = localStorage.getItem('airlabs_key') || '';
+let lastFlights = [], selectedFlight = null;
+
+const canvas = document.getElementById('radarCanvas');
+const ctx = canvas.getContext('2d');
+const CX = canvas.width / 2, CY = canvas.height / 2, R = CX - 8;
+
+// ── INITIALIZATION ─────────────────────────────────────────────────────────────
+updateLocationLabel();
+updateKeyStatus();
+drawRadarBase();
+
+function updateKeyStatus() {
+  const btn = document.getElementById('apiBtn');
+  btn.textContent = API_KEY ? '⚙ Key: OK' : '⚙ No Key';
+  btn.style.borderColor = API_KEY ? 'var(--border)' : 'var(--amber)';
+}
+
+function updateLocationLabel() {
+  document.getElementById('locationLabel').textContent = LOCATION_NAME.toUpperCase();
+}
+
+function setRadius(km, el) {
+  RADIUS_KM = km;
+  document.querySelectorAll('.rbtn').forEach(b => b.classList.remove('active'));
+  el.classList.add('active');
+  drawRadarBase();
+  drawFlights();
+}
+
+// ── API KEY ACTIONS ────────────────────────────────────────────────────────────
+function openApiModal() {
+  document.getElementById('apiKeyInput').value = API_KEY;
+  document.getElementById('apiModal').classList.add('open');
+}
+function closeApiModal() { document.getElementById('apiModal').classList.remove('open'); }
+function saveApiKey() {
+  API_KEY = document.getElementById('apiKeyInput').value.trim();
+  localStorage.setItem('airlabs_key', API_KEY);
+  updateKeyStatus();
+  closeApiModal();
+}
+function clearApiKey() {
+  API_KEY = '';
+  localStorage.removeItem('airlabs_key');
+  document.getElementById('apiKeyInput').value = '';
+  updateKeyStatus();
+}
+
+// ── LOCATION MAP PICKER ───────────────────────────────────────────────────────
+let leafletMap = null, pickerMarker = null, pendingLat = CENTER_LAT, pendingLon = CENTER_LON;
+
+function openLocationPicker() {
+  pendingLat = CENTER_LAT; pendingLon = CENTER_LON; updatePickerDisplay();
+  document.getElementById('locationModal').classList.add('open');
+  if (!leafletMap) {
+    setTimeout(() => {
+      leafletMap = L.map('locationMap', {zoomControl: true}).setView([CENTER_LAT, CENTER_LON], 12);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(leafletMap);
+      pickerMarker = L.marker([CENTER_LAT, CENTER_LON], {draggable: true}).addTo(leafletMap);
+      pickerMarker.on('dragend', e => {
+        const p = e.target.getLatLng();
+        pendingLat = parseFloat(p.lat.toFixed(4)); pendingLon = parseFloat(p.lng.toFixed(4));
+        updatePickerDisplay();
+      });
+      leafletMap.on('click', e => {
+        pendingLat = parseFloat(e.latlng.lat.toFixed(4)); pendingLon = parseFloat(e.latlng.lng.toFixed(4));
+        pickerMarker.setLatLng([pendingLat, pendingLon]); updatePickerDisplay();
+      });
+    }, 100);
+  } else {
+    leafletMap.setView([CENTER_LAT, CENTER_LON], 12);
+    pickerMarker.setLatLng([CENTER_LAT, CENTER_LON]);
+    setTimeout(() => leafletMap.invalidateSize(), 150);
+  }
+}
+function updatePickerDisplay() {
+  document.getElementById('pickedCoordsDisplay').textContent = `${pendingLat}°N, ${pendingLon}°E`;
+}
+function closeLocationPicker() { document.getElementById('locationModal').classList.remove('open'); }
+function confirmLocation() {
+  CENTER_LAT = pendingLat; CENTER_LON = pendingLon;
+  localStorage.setItem('radar_lat', CENTER_LAT);
+  localStorage.setItem('radar_lon', CENTER_LON);
+  
+  fetch(`https://nominatim.openstreetmap.org/reverse?lat=${CENTER_LAT}&lon=${CENTER_LON}&format=json`)
+    .then(r => r.json()).then(d => {
+      const a = d.address || {};
+      LOCATION_NAME = (a.suburb || a.town || a.village || a.city || a.county || 'CUSTOM').toUpperCase();
+      localStorage.setItem('radar_name', LOCATION_NAME);
+    }).catch(() => { LOCATION_NAME = 'CUSTOM'; }).finally(() => {
+      updateLocationLabel(); closeLocationPicker();
+      lastFlights = []; selectedFlight = null;
+      document.getElementById('flightList').innerHTML = `<div class="empty-state">Location changed. Scan sky.</div>`;
+      document.getElementById('detailPanel').classList.remove('open');
+      drawRadarBase();
+    });
+}
+
+// ── CANVAS GEOMETRY & ENGINE ──────────────────────────────────────────────────
+function drawRadarBase() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI * 2);
+  ctx.fillStyle = '#050f08'; ctx.fill();
+
+  [0.25, 0.5, 0.75, 1].forEach(f => {
+    ctx.beginPath(); ctx.arc(CX, CY, R * f, 0, Math.PI * 2);
+    ctx.strokeStyle = f === 1 ? 'rgba(57,255,122,0.35)' : 'rgba(57,255,122,0.12)';
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(57,255,122,0.4)'; ctx.font = '8px JetBrains Mono';
+    ctx.fillText(Math.round(RADIUS_KM * f) + 'k', CX + R * f - 18, CY - 3);
+  });
+
+  ctx.strokeStyle = 'rgba(57,255,122,0.1)';
+  ctx.beginPath(); ctx.moveTo(CX, CY - R); ctx.lineTo(CX, CY + R); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(CX - R, CY); ctx.lineTo(CX + R, CY); ctx.stroke();
+
+  ctx.beginPath(); ctx.arc(CX, CY, 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#39ff7a'; ctx.fill();
+}
+
+function latLonToCanvas(lat, lon) {
+  const dy = (lat - CENTER_LAT) * 111;
+  const dx = (lon - CENTER_LON) * 111 * Math.cos(CENTER_LAT * Math.PI / 180);
+  const scale = R / RADIUS_KM;
+  return { x: CX + dx * scale, y: CY - dy * scale };
+}
+
+function drawFlights() {
+  lastFlights.forEach(f => {
+    const pos = latLonToCanvas(f.lat, f.lng);
+    if (Math.hypot(pos.x - CX, pos.y - CY) > R) return;
+    
+    const isSel = selectedFlight && selectedFlight.hex === f.hex;
+    
+    ctx.beginPath(); ctx.arc(pos.x, pos.y, isSel ? 6 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = isSel ? '#ffc94d' : '#39ff7a'; ctx.fill();
+    
+    const routeText = (f.dep_iata && f.arr_iata) ? `${f.dep_iata}→${f.arr_iata}` : (f.flight || f.hex || '').trim();
+    ctx.fillStyle = isSel ? '#ffc94d' : 'rgba(212,245,226,0.8)';
+    ctx.font = isSel ? 'bold 9px JetBrains Mono' : '9px JetBrains Mono';
+    ctx.fillText(routeText, pos.x + 7, pos.y + 3);
+
+    if (f.dir !== undefined) {
+      const rad = (f.dir - 90) * Math.PI / 180;
+      ctx.beginPath(); ctx.moveTo(pos.x, pos.y);
+      ctx.lineTo(pos.x + Math.cos(rad) * 10, pos.y + Math.sin(rad) * 10);
+      ctx.strokeStyle = isSel ? 'rgba(255,201,77,0.7)' : 'rgba(57,255,122,0.4)';
+      ctx.lineWidth = 1; ctx.stroke();
+    }
+  });
+}
+
+// ── DOT SELECTION DETECTOR VIA TAP ──
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const clickX = e.clientX - rect.left;
+  const clickY = e.clientY - rect.top;
+  
+  let closestIdx = -1;
+  let minDist = 15; 
+
+  lastFlights.forEach((f, idx) => {
+    const pos = latLonToCanvas(f.lat, f.lng);
+    const d = Math.hypot(pos.x - clickX, pos.y - clickY);
+    if (d < minDist) {
+      minDist = d;
+      closestIdx = idx;
+    }
+  });
+
+  if (closestIdx !== -1) {
+    selectFlight(closestIdx);
+  }
+});
+
+// ── HAVERSINE DISTANCE ──
+function haversine(la1, lo1, la2, lo2) {
+  const rMath = 6371, dLa = (la2 - la1) * Math.PI / 180, dLo = (lo2 - lo1) * Math.PI / 180;
+  const a = Math.sin(dLa / 2) ** 2 + Math.cos(la1 * Math.PI / 180) * Math.cos(la2 * Math.PI / 180) * Math.sin(dLo / 2) ** 2;
+  return rMath * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// ── DATA FETCH ────────────────────────────────────────────────────────────────
+async function fetchFlights() {
+  if (!API_KEY) { openApiModal(); return; }
+  const btn = document.getElementById('refreshBtn');
+  btn.classList.add('loading'); btn.textContent = 'SCANNING';
+
+  const delta = RADIUS_KM / 111, deltaLon = RADIUS_KM / (111 * Math.cos(CENTER_LAT * Math.PI / 180));
+  const bbox = `${(CENTER_LAT - delta).toFixed(4)},${(CENTER_LON - deltaLon).toFixed(4)},${(CENTER_LAT + delta).toFixed(4)},${(CENTER_LON+deltaLon).toFixed(4)}`;
+  const url = `https://airlabs.co/api/v9/flights?api_key=${API_KEY}&bbox=${bbox}`;
+
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    if (data.error) throw new Error(data.error.message || 'API error');
+    
+    lastFlights = (data.response || []).filter(f => f.lat && f.lng && haversine(CENTER_LAT, CENTER_LON, f.lat, f.lng) <= RADIUS_KM);
+    renderFlights();
+  } catch(err) {
+    document.getElementById('flightList').innerHTML = `<div class="empty-state" style="color:var(--red)">ERR: ${err.message}</div>`;
+  } finally {
+    btn.classList.remove('loading'); btn.textContent = 'SCAN';
+  }
+}
+
+// ── COMPACT DOM RENDERING ─────────────────────────────────────────────────────
+function renderFlights() {
+  const list = document.getElementById('flightList');
+  if (!lastFlights.length) {
+    list.innerHTML = `<div class="empty-state">Sky clear inside sector boundary.</div>`;
+    drawRadarBase(); return;
+  }
+
+  list.innerHTML = lastFlights.map((f, idx) => {
+    const flightNum = f.flight_iata || f.flight_icao || f.flight || f.hex || '???';
+    const acft = f.aircraft_icao || '---';
+    const airline = f.airline_iata || f.airline_icao || 'UNKNOWN';
+    const rOrig = f.dep_iata || '???';
+    const rDest = f.arr_iata || '???';
+    
+    return `<div class="flight-card" onclick="selectFlight(${idx})" id="fc-${idx}">
+      <div class="fc-number">${flightNum}</div>
+      <div class="fc-acft">${acft}</div>
+      <div class="fc-airline">${airline}</div>
+      <div class="fc-route">${rOrig} → ${rDest}</div>
+    </div>`;
+  }).join('');
+  
+  drawRadarBase();
+  drawFlights();
+}
+
+function selectFlight(idx) {
+  const f = lastFlights[idx]; if (!f) return;
+  
+  if (selectedFlight && selectedFlight.hex === f.hex) {
+    selectedFlight = null;
+    document.getElementById('detailPanel').classList.remove('open');
+    document.querySelectorAll('.flight-card').forEach(c => c.classList.remove('selected'));
+    drawRadarBase(); drawFlights(); return;
+  }
+  
+  selectedFlight = f;
+  document.querySelectorAll('.flight-card').forEach(c => c.classList.remove('selected'));
+  document.getElementById('fc-' + idx)?.classList.add('selected');
+
+  const activeId = f.flight_iata || f.flight_icao || f.flight || f.hex || '???';
+  document.getElementById('dp-title-text').textContent = `TRACK: ${activeId}`;
+  
+  document.getElementById('dp-grid').innerHTML = `
+    <div class="dp-row"><div class="dp-key">FLIGHT ICAO</div><div class="dp-val">${f.flight_icao || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">FLIGHT IATA</div><div class="dp-val">${f.flight_iata || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">DEP ICAO</div><div class="dp-val">${f.dep_icao || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">DEP IATA</div><div class="dp-val">${f.dep_iata || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">ARR ICAO</div><div class="dp-val">${f.arr_icao || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">ARR IATA</div><div class="dp-val">${f.arr_iata || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">AIRLINE ICAO</div><div class="dp-val">${f.airline_icao || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">AIRLINE IATA</div><div class="dp-val">${f.airline_iata || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">AIRCRAFT ICAO</div><div class="dp-val">${f.aircraft_icao || 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">ALTITUDE</div><div class="dp-val">${f.alt ? Math.round(f.alt * 3.281).toLocaleString() + ' ft' : 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">SPEED</div><div class="dp-val">${f.speed ? Math.round(f.speed * 0.539957) + ' kt' : 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">HEADING</div><div class="dp-val">${f.dir !== undefined ? f.dir + '°' : 'N/A'}</div></div>
+    <div class="dp-row"><div class="dp-key">RANGE</div><div class="dp-val">${haversine(CENTER_LAT, CENTER_LON, f.lat, f.lng).toFixed(1)} km</div></div>
+    <div class="dp-row"><div class="dp-key">HEX ID</div><div class="dp-val">${f.hex || 'N/A'}</div></div>
+  `;
+  
+  document.getElementById('detailPanel').classList.add('open');
+  drawRadarBase();
+  drawFlights();
+}
+</script>
+</body>
+</html>
